@@ -7,7 +7,7 @@
 // needs plan.json, shots_q.json, sources.json → <DATA>/media/tiktok/<job>/seg_*.mp4 + <job>/segments.json
 "use strict";
 const fs = require("fs"), path = require("path"), cp = require("child_process");
-const L = require("./lib"), M = require("./moves");
+const L = require("./lib"), M = require("./moves"), V = require("./video");
 const a = L.args(), cfg = L.config(a), job = L.jobDir(a);
 const mode = a.mode === "final" ? "final" : "preview";
 const [CW, CH] = cfg.canvas[mode];
@@ -21,13 +21,13 @@ const E = cfg.enhance;
 const noiseMed = L.median(shots.filter((s) => s.noise != null).map((s) => s.noise));
 const HANDLE = 0.25;   // seconds of spare footage either side, so in-points can be nudged without re-cutting
 
-function chain(src, sh) {
+function chain(src, sh, bd) {
   const f = [];
-  if (src.band) f.push(`crop=${src.band.w}:${src.band.h}:${src.band.x}:${src.band.y}`);
+  if (bd) f.push(`crop=${bd.w}:${bd.h}:${bd.x}:${bd.y}`);
   const blocky = sh.block != null && sh.block > E.blockinessOn;
   if (blocky) f.push(E.deblock);
   f.push(blocky || (sh.noise != null && sh.noise > noiseMed * 1.3) ? E.denoise.medium : E.denoise.light);
-  const w = src.band ? src.band.w : src.info.video.width, h = src.band ? src.band.h : src.info.video.height;
+  const w = bd ? bd.w : src.info.video.width, h = bd ? bd.h : src.info.video.height;
   const s = Math.max(CW / w, CH / h);                        // cover the canvas, no more
   const ow = Math.ceil((w * s) / 2) * 2, oh = Math.ceil((h * s) / 2) * 2;
   f.push(E.sharpen.soft);                                    // sharpen at source resolution (no halo amplification)
@@ -46,7 +46,22 @@ plan.slots.forEach((slot, i) => {
   const ss = L.fmt(Math.max(sh.start, slot.in - HANDLE), 3);
   const to = L.fmt(Math.min(sh.end, slot.in + used + HANDLE), 3);
   if (slot.in < sh.start - 0.02 || slot.in + used > sh.end + 0.02) console.warn(`WARNING slot ${i} ${slot.shot}: in ${slot.in}+${used.toFixed(2)} leaves the shot [${sh.start}, ${sh.end}] — the next shot's frames would show`);
-  const c = chain(src, sh);
+  // the band of THIS segment: compilations mix shots with and without their own letterbox (2.39:1 film
+  // scenes inside a 16:9 episode), so the source's band is not enough; keep the smaller of the two
+  let bd = src.band;
+  const sb = V.band(src.file, src.info, to, ss);
+  if (sb) {
+    const b0 = bd || { x: 0, y: 0, w: src.info.video.width, h: src.info.video.height };
+    // a real letterbox is symmetric; a dark scene reads as "black bars" on one side only, so each axis is
+    // taken only when both of its sides shrink by about the same amount (and by under a third in all)
+    const axis = (o0, n0, o1, n1) => {
+      const a = Math.max(0, o1 - o0), b = Math.max(0, (o0 + n0) - (o1 + n1));
+      return Math.abs(a - b) <= Math.max(8, 0.015 * n0) && a + b < n0 / 3 ? [o0 + a, n0 - a - b] : [o0, n0];
+    };
+    const [x, w] = axis(b0.x, b0.w, sb.x, sb.w), [y, h] = axis(b0.y, b0.h, sb.y, sb.h);
+    if (w > 0 && h > 0 && (w < b0.w - 6 || h < b0.h - 6)) { bd = { x: x + (x % 2), y: y + (y % 2), w: w - (w % 2) - 2 * (x % 2), h: h - (h % 2) - 2 * (y % 2) }; console.log(`  slot ${i} ${slot.shot}: own letterbox ${bd.w}x${bd.h}+${bd.x}+${bd.y}`); }
+  }
+  const c = chain(src, sh, bd);
   const name = `seg_${String(i).padStart(2, "0")}_${slot.shot}_${mode}.mp4`;
   const file = path.join(outDir, name);
   const key = JSON.stringify({ f: src.file, ss, to, vf: c.vf, crf: E.crf });

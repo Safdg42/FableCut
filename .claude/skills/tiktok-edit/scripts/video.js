@@ -3,19 +3,41 @@
 const cp = require("child_process");
 const L = require("./lib");
 
-/** cropdetect per frame → robust picture band (10th/90th percentile extents), ignoring the tail after `until` */
-function band(file, info, until) {
-  const span = Math.max(1, (until || info.duration) - 0.5);
-  const r = cp.spawnSync("ffmpeg", ["-v", "info", "-i", file, "-t", String(Math.min(span, 240)), "-vf", "fps=2,cropdetect=limit=24:round=2:reset=1", "-an", "-f", "null", "-"], { encoding: "utf8", maxBuffer: 1 << 28 });
-  const c = [...(r.stderr || "").matchAll(/crop=(\d+):(\d+):(\d+):(\d+)/g)].map((m) => m.slice(1).map(Number));
-  if (c.length < 3 || !info.video) return null;
-  const q = (arr, p) => { const s = [...arr].sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.floor(p * s.length))]; };
-  const x0 = q(c.map((v) => v[2]), 0.1), y0 = q(c.map((v) => v[3]), 0.1);
-  const x1 = q(c.map((v) => v[2] + v[0]), 0.9), y1 = q(c.map((v) => v[3] + v[1]), 0.9);
+/**
+ * The picture band inside a letterboxed / pillarboxed upload: {w, h, x, y} (even) or null for a full frame.
+ * 1. cropdetect per frame (from `ss` to `until`; the tail after `until` ignored): 10th / 90th percentile extents.
+ * 2. Refine each edge: a burned-in watermark or caption on the black bar (TikTok logo + @name) makes cropdetect
+ *    include the bar. A line belongs to the picture only if, in some frame, more than half of its pixels are
+ *    lit; lines at the edge that never are (a few letters on black) are cut off.
+ */
+function band(file, info, until, ss = 0) {
+  if (!info.video) return null;
   const W = info.video.width, H = info.video.height;
+  const span = Math.min(240, Math.max(0.2, (until || info.duration) - ss - (ss ? 0 : 0.5)));
+  const fps = span < 10 ? 8 : 2, seek = ss ? ["-ss", String(ss)] : [];
+  const r = cp.spawnSync("ffmpeg", ["-v", "info", ...seek, "-i", file, "-t", String(span), "-vf", `fps=${fps},cropdetect=limit=24:round=2:reset=1`, "-an", "-f", "null", "-"], { encoding: "utf8", maxBuffer: 1 << 28 });
+  const c = [...(r.stderr || "").matchAll(/crop=(\d+):(\d+):(\d+):(\d+)/g)].map((m) => m.slice(1).map(Number));
+  if (c.length < 3) return null;
+  const q = (arr, p) => { const s = [...arr].sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.floor(p * s.length))]; };
+  let x0 = q(c.map((v) => v[2]), 0.1), y0 = q(c.map((v) => v[3]), 0.1);
+  let x1 = q(c.map((v) => v[2] + v[0]), 0.9), y1 = q(c.map((v) => v[3] + v[1]), 0.9);
+  if (x1 - x0 >= W - 16 && y1 - y0 >= H - 16) return null;           // full frame: nothing to refine
+  // 2. coverage of each line, at full resolution of the source's lines (sampled every 2 px along them)
+  const raw = L.run("ffmpeg", ["-v", "error", ...seek, "-i", file, "-t", String(span), "-vf", `fps=${fps / 2}`, "-pix_fmt", "gray", "-an", "-f", "rawvideo", "-"]);
+  const n = Math.floor(raw.length / (W * H));
+  if (n >= 2) {
+    const rowCov = (y) => { let best = 0; for (let f = 0; f < n; f++) { const o = f * W * H + y * W; let k = 0, t = 0; for (let x = x0; x < x1; x += 2) { t++; if (raw[o + x] > 24) k++; } best = Math.max(best, k / t); } return best; };
+    const colCov = (x) => { let best = 0; for (let f = 0; f < n; f++) { const o = f * W * H + x; let k = 0, t = 0; for (let y = y0; y < y1; y += 2) { t++; if (raw[o + y * W] > 24) k++; } best = Math.max(best, k / t); } return best; };
+    const maxY = (y1 - y0) * 0.25, maxX = (x1 - x0) * 0.25;
+    let k = 0; while (k < maxY && rowCov(y1 - 1 - k) < 0.5) k++; y1 -= k;
+    k = 0; while (k < maxY && rowCov(y0 + k) < 0.5) k++; y0 += k;
+    k = 0; while (k < maxX && colCov(x1 - 1 - k) < 0.5) k++; x1 -= k;
+    k = 0; while (k < maxX && colCov(x0 + k) < 0.5) k++; x0 += k;
+  }
+  y0 += y0 % 2; x0 += x0 % 2;
   let w = x1 - x0, h = y1 - y0;
-  if ((w >= W - 16 && h >= H - 16) || w < W * 0.3 || h < H * 0.3) return null;
   w -= w % 2; h -= h % 2;
+  if ((w >= W - 16 && h >= H - 16) || w < W * 0.3 || h < H * 0.3) return null;
   return { w, h, x: x0, y: y0 };
 }
 

@@ -39,6 +39,11 @@
   - the first frame that already looks like the end card.
   The fade-in of a TikTok end card is included.
 - **Band.** cropdetect percentiles with the tail excluded: the picture inside a letterboxed 9:16 upload.
+  Each edge is then refined by line coverage: a line counts as picture only when some frame has > 50 % of its pixels lit.
+  This matters because the TikTok logo and @name sit on the black bar and stretch cropdetect's box by up to 60 px.
+- **Per-segment band** (prepare.js). Compilations mix shots that have their own letterbox with shots that don't, so each segment's window is measured again.
+  An axis is cropped further only when both of its sides shrink by about the same amount (±1.5 %, under a third in total).
+  Without that rule, a dark scene would read as a bar on one side.
 - **Overlays / watermarks.** Pixels whose Sobel magnitude is high and constant over about 40 frames, near an edge or corner.
   build.js keeps the frame out of their rows and columns.
 - **Faces.** YuNet runs on a brightened copy, because dark TV footage hides faces. SFace embeddings follow.
@@ -120,5 +125,9 @@ Override anything per slot in plan.json, e.g. `"overrides": {"scale": [[0, 1.0],
   (a video not decoded yet). review.js retries those up to 3 times; the render itself is frame-exact.
 - **Cut detection** misses some soft cuts (dissolves, cuts between similar frames) in fan-edit sources.
   qc.js catches the result: an unplanned cut inside a slot. The fix is a re-plan with `--avoid`.
+- **Bars check (qc.js).** A line is a bar when its 98th-percentile luma is < 14 and the content 2 lines further in is > 40.
+  A very dark shot whose edge happens to be black can still be flagged: look at `transitions_sheet.jpg` before replacing it.
+- **Review luma is a whole-frame mean.** A well-lit face on a dark background reads as "dark" and gets brightened.
+  The balance pass is damped and capped (±1.8 stops), but check the opening on the review sheet.
 - **Untested.** Rhythm and tempo outside 70–180 BPM, songs without a clear bass break, and references longer than 60 s.
 - **Audio.** The reference's own sound is not used. Separating music from speech is not supported.

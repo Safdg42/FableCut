@@ -55,27 +55,29 @@ for (const t of missed) notes.push(`planned cut at ${t.toFixed(3)}s not visible 
 for (const t of extra) { const i = slotOf(t); hard(`unplanned cut at ${t.toFixed(3)}s inside slot ${i} (${plan.slots[i] && plan.slots[i].shot}) — its source window runs into another shot: move its in-point`); }
 
 // ---- edges and black frames
-const strip = (f, side) => {              // mean luma of a 3-px edge strip and of the strip 12 px further in
-  let e = 0, inn = 0, c = 0;
-  for (let k = 0; k < (side < 2 ? H : W); k += 2) {
-    const [x1, y1, x2, y2] = side === 0 ? [1, k, 13, k] : side === 1 ? [W - 2, k, W - 14, k] : side === 2 ? [k, 1, k, 13] : [k, H - 2, k, H - 14];
-    e += lumaAt(f, x1, y1); inn += lumaAt(f, x2, y2); c++;
-  }
-  return [e / c, inn / c];
+// a bar = lines at an edge that are black while the picture next to them is not (thin or thick)
+const lineY = (f, side, k) => {           // brightest pixel (≈ 98th percentile) of line k (0 = outermost) on a side:
+  const v = [];                           // a real bar is black all along; dark clothing has highlights
+  if (side < 2) { const x = side === 0 ? k : W - 1 - k; for (let y = 0; y < H; y += 2) v.push(lumaAt(f, x, y)); }
+  else { const y = side === 2 ? k : H - 1 - k; for (let x = 0; x < W; x += 2) v.push(lumaAt(f, x, y)); }
+  v.sort((p, q) => p - q);
+  return v[Math.floor(v.length * 0.98)];
 };
-// intentional darkness: dip-to-black and flash transitions (FableCut's flash starts from black for a frame), the final fade
+const barSize = (f, side) => {
+  const max = Math.floor((side < 2 ? W : H) * 0.25);
+  let k = 0;
+  while (k < max && lineY(f, side, k) < 14) k++;
+  return k >= 1 && k < max && lineY(f, side, k + 2) > 40 ? k : 0;
+};
 const dips = plan.slots.flatMap((s) => (s.role === "breakIn" || s.role === "flashIn" ? [[s.start - 0.35, s.start + 0.35]] : s.role === "outro" ? [[s.start + s.dur - 0.5, s.start + s.dur + 1]] : []));
 const inDip = (t) => dips.some(([x, y]) => t >= x && t <= y);
 const bars = {}, blacks = [];
 for (let f = 0; f < n; f++) {
   const t = f / fps;
   if (frameY[f] < 6 && !inDip(t)) blacks.push(t);
-  for (let side = 0; side < 4; side++) {
-    const [e, inn] = strip(f, side);
-    if (e < 5 && inn > 28) (bars[["left", "right", "top", "bottom"][side]] ||= []).push(t);
-  }
+  for (let side = 0; side < 4; side++) if (barSize(f, side)) (bars[["left", "right", "top", "bottom"][side]] ||= []).push(t);
 }
-for (const [side, ts] of Object.entries(bars)) if (ts.length >= 2) hard(`black ${side} edge in ${ts.length} frames (first ${ts[0].toFixed(2)}s, slot ${slotOf(ts[0])})`);
+for (const [side, ts] of Object.entries(bars)) if (ts.length >= 2) { const sl = [...new Set(ts.map(slotOf))]; hard(`black ${side} edge in ${ts.length} frames (${ts.slice(0, 6).map((t) => t.toFixed(2)).join(" ")}…), slots ${sl.join(",")} (${sl.map((i) => plan.slots[i] && plan.slots[i].shot).join(",")})`); }
 if (blacks.length) hard(`${blacks.length} black frames outside planned dips (first ${blacks[0].toFixed(2)}s)`);
 // the drop: the flash should be the brightest moment within ±0.3 s of the planned drop
 if (plan.music.dropAt != null) {
