@@ -126,7 +126,9 @@ Override anything per slot in plan.json, e.g. `"overrides": {"scale": [[0, 1.0],
 - **Cut detection** misses some soft cuts (dissolves, cuts between similar frames) in fan-edit sources.
   qc.js catches the result: an unplanned cut inside a slot. The fix is a re-plan with `--avoid`.
 - **Bars check (qc.js).** A line is a bar when its 98th-percentile luma is < 14 and the content 2 lines further in is > 40.
-  A very dark shot whose edge happens to be black can still be flagged: look at `transitions_sheet.jpg` before replacing it.
+  The edge must also be straight: at ≥ 18 % of the points along it, the picture just inside is > 12 levels brighter than the bar.
+  On the test edit, real bars measured 0.22 and dark backgrounds 0.03–0.11, so the margin is thin.
+  Look at `overview_sheet.jpg` when the check fires on a dark shot.
 - **Review luma is a whole-frame mean.** A well-lit face on a dark background reads as "dark" and gets brightened.
   The balance pass is damped and capped (±1.8 stops), but check the opening on the review sheet.
 - **Untested.** Rhythm and tempo outside 70–180 BPM, songs without a clear bass break, and references longer than 60 s.

@@ -6,13 +6,16 @@
 //  · black edges / bars on any side, black frames (outside intentional dips), the drop's flash on time
 //  · loudness (EBU R128 integrated, true peak) and that the audio covers the whole video
 //  · sheets for Claude: transitions_sheet.jpg (±2 frames round every cut) and overview_sheet.jpg (every 0.5 s)
-//   node qc.js <file.mp4> [--job name]   → <job>/qc.json; exit code 1 when a hard check fails
+//   node qc.js [file.mp4] --job name [--mode preview|final]   → <job>/qc.json; exit code 1 when a hard check fails
+//   without a file: the one export.js last wrote for that mode (it may carry a _1 suffix when the name was taken)
 "use strict";
 const fs = require("fs"), path = require("path");
 const L = require("./lib");
 const a = L.args(), cfg = L.config(a), job = L.jobDir(a);
-const file = a._[0];
-if (!file) { console.error("usage: qc.js <file.mp4> [--job name]"); process.exit(2); }
+const last = path.join(job, `export_${a.mode || "preview"}.json`);
+const file = a._[0] || (fs.existsSync(last) && L.jread(last).file);
+if (!file) { console.error("usage: qc.js [file.mp4] --job name [--mode preview|final]"); process.exit(2); }
+console.log(`qc: ${file}`);
 const plan = L.jread(path.join(job, "plan.json"));
 const info = L.probe(file);
 const fps = cfg.canvas.fps, W = 180, H = 320, FR = W * H * 3;
@@ -67,7 +70,14 @@ const barSize = (f, side) => {
   const max = Math.floor((side < 2 ? W : H) * 0.25);
   let k = 0;
   while (k < max && lineY(f, side, k) < 14) k++;
-  return k >= 1 && k < max && lineY(f, side, k + 2) > 40 ? k : 0;
+  if (!(k >= 1 && k < max && lineY(f, side, k + 2) > 40)) return 0;
+  // a real bar ends in a straight edge: the line just inside is clearly brighter than the bar along a good part of the edge.
+  // A dark background next to the frame edge only brightens in patches, so it is not a bar.
+  let up = 0, all = 0;
+  const step = (x, y, x2, y2) => { all++; if (lumaAt(f, x2, y2) - lumaAt(f, x, y) > 12) up++; };
+  if (side < 2) { const x = side === 0 ? k - 1 : W - k, x2 = side === 0 ? k + 2 : W - 3 - k; for (let y = 0; y < H; y += 2) step(x, y, x2, y); }
+  else { const y = side === 2 ? k - 1 : H - k, y2 = side === 2 ? k + 2 : H - 3 - k; for (let x = 0; x < W; x += 2) step(x, y, x, y2); }
+  return up >= 0.18 * all ? k : 0;   // measured: real bars 0.22+, dark backgrounds 0.03–0.11
 };
 const dips = plan.slots.flatMap((s) => (s.role === "breakIn" || s.role === "flashIn" ? [[s.start - 0.35, s.start + 0.35]] : s.role === "outro" ? [[s.start + s.dur - 0.5, s.start + s.dur + 1]] : []));
 const inDip = (t) => dips.some(([x, y]) => t >= x && t <= y);

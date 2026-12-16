@@ -91,7 +91,7 @@ Then prepare → build → review again. The `AUTO-FIX` lines from build.js are 
 
 ```bash
 node export.js --job J --mode preview      # 720x1280@30, ~2–3 min → exports/tiktok-J-preview.mp4
-node qc.js ../../../../exports/tiktok-J-preview.mp4 --job J
+node qc.js --job J --mode preview   # checks the file export.js just wrote
 ```
 QC checks the file: format, length, every planned cut (±2 frames), no unplanned cut inside a shot, black edges,
 black frames, the drop flash on the beat, and loudness (−14 LUFS, ≤ −1 dBTP). It also writes
@@ -107,7 +107,7 @@ black frames, the drop flash on the beat, and loudness (−14 LUFS, ≤ −1 dBT
 node prepare.js --job J --mode final && node build.js --job J --mode final   # 1080x1920, motion blur on moving shots
 node review.js --job J --mode final --no-balance                             # sheet only; plan grades are kept
 node export.js --job J --mode final        # H.264 CRF 17 slow, AAC 320k, −14 LUFS; ~7 min → exports/tiktok-J-final.mp4
-node qc.js ../../../../exports/tiktok-J-final.mp4 --job J
+node qc.js --job J --mode final
 ```
 Long renders: run `export.js` in the background and wait for it. Don't poll in a tight loop.
 Deliver the MP4 with **SendUserFile** (status `normal`, display `render`). Also send the preview first if the user wants a quick look.
