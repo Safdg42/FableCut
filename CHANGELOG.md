@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **`tiktok-edit` Claude Code skill** (`.claude/skills/tiktok-edit/`, `/tiktok-edit`): makes a beat-synced
+  9:16 fan edit with FableCut from uploaded sources, a music track and a reference edit.
+  - **Analysis:** the reference's style and outro; the music's verified beat grid, breaks and drop; every
+    shot's faces, framing, sharpness, compression, duplicates and watermarks.
+  - **Plan and build:** per-slot enhanced segments, a FableCut timeline with ramps, zooms, spins, flashes and a drop hit.
+  - **Review and QC:** graded review and balance, a render, and QC of every cut, the edges, the drop sync and the loudness.
+  - Runs on the CPU only, with no paid services.
+
 ## [1.24.0] - 2026-12-12
 
 ### Added
