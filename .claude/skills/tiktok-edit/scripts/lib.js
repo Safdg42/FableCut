@@ -38,8 +38,13 @@ function merge(a, b) {
   for (const k of Object.keys(b)) o[k] = merge(o[k], b[k]);
   return o;
 }
+/** defaults.json, then the job's own <job>/config.json (kept with the job, so every step sees the same
+ *  overrides), then --config <file> */
 function config(a) {
   let c = jread(path.join(SKILL, "config", "defaults.json"));
+  const name = (a && a.job) || process.env.TT_JOB || "current";
+  const jc = path.join(path.isAbsolute(name) ? name : path.join(DATA, "analysis", "tiktok", name), "config.json");
+  if (fs.existsSync(jc)) c = merge(c, jread(jc));
   const extra = (a && a.config) || null;
   if (extra) c = merge(c, jread(extra));
   return c;
@@ -121,7 +126,7 @@ async function mcp(calls, opt = {}) {
     }
   });
   const rpc = (method, params) => new Promise((r) => { const i = ++id; pending[i] = r; p.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: i, method, params }) + "\n"); });
-  await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "tiktok-edit", version: "1" } });
+  await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "tiktok-edit", version: "2" } });
   p.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n");
   const res = [];
   for (const [tool, a] of calls) {
@@ -143,13 +148,45 @@ async function mcp(calls, opt = {}) {
   return res;
 }
 
+
+/** The job's canvas (canvas.js → <job>/canvas.json): {mode: {width, height}, fps, aspect}. Older jobs without
+ *  canvas.json fall back to a config that still lists fixed sizes, else to 1080x1920@30. */
+function canvas(job, mode = "final", cfg = null) {
+  const c = jread(path.join(job, "canvas.json"), null);
+  if (c) return { width: c[mode].width, height: c[mode].height, fps: c.fps, aspect: c.aspect, source: c };
+  const cc = (cfg && cfg.canvas) || {};
+  const wh = Array.isArray(cc[mode]) ? cc[mode] : mode === "final" ? [1080, 1920] : [720, 1280];
+  return { width: wh[0], height: wh[1], fps: typeof cc.fps === "number" ? cc.fps : 30, aspect: `${wh[0]}:${wh[1]}`, source: null };
+}
+
+/** A cheap signature of a file: size, mtime and a hash of its first MB (for analysis caching and identity checks). */
+function fileSig(f) {
+  const st = fs.statSync(f), fd = fs.openSync(f, "r"), b = Buffer.alloc(1 << 20);
+  const n = fs.readSync(fd, b, 0, b.length, 0); fs.closeSync(fd);
+  return `${st.size}:${Math.round(st.mtimeMs)}:${require("crypto").createHash("sha1").update(b.subarray(0, n)).digest("hex").slice(0, 16)}`;
+}
+/** Content identity (size + first MB), independent of name and mtime: catches the same video uploaded twice. */
+function sameContent(f1, f2) { try { const a = fileSig(f1).split(":"), b = fileSig(f2).split(":"); return a[0] === b[0] && a[2] === b[2]; } catch (e) { return false; } }
+/** Analysis cache: the result file is reused when its `_cache` key matches (inputs + arguments + script version). */
+function cacheKey(parts) { return require("crypto").createHash("sha1").update(JSON.stringify(parts)).digest("hex").slice(0, 20); }
+function cached(file, key, force) {
+  if (force) return null;
+  const j = jread(file, null);
+  return j && (Array.isArray(j) ? null : j._cache === key) ? j : null;
+}
+/** Append a step's wall time to <job>/timings.json (reported at delivery). */
+function timing(job, step, seconds) {
+  const f = path.join(job, "timings.json"), t = jread(f, {});
+  t[step] = fmt(seconds, 1); jwrite(f, t);
+}
+
 const projectFile = () => path.join(DATA, "project.json");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-async function http(pathq, port = +(process.env.PORT || 7777)) {
+async function http(pathq, port = +(process.env.FABLECUT_PORT || process.env.PORT || 7777)) {
   const r = await fetch(`http://localhost:${port}${pathq}`);
   return r.json();
 }
 const median = (a) => { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : 0; };
 const fmt = (n, d = 3) => +(+n).toFixed(d);
 
-module.exports = { SKILL, REPO, DATA, CACHE, args, jobDir, jread, jwrite, merge, config, run, probe, pcm, sceneScores, frameStats, band, mcp, projectFile, sleep, http, median, fmt };
+module.exports = { canvas, fileSig, sameContent, cacheKey, cached, timing, SKILL, REPO, DATA, CACHE, args, jobDir, jread, jwrite, merge, config, run, probe, pcm, sceneScores, frameStats, band, mcp, projectFile, sleep, http, median, fmt };

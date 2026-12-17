@@ -3181,18 +3181,25 @@ Encoding profiles are listed at the bottom of the Export dialog's Preset list.
 **MCP:** `fablecut_encode_profiles` lists profiles; `{detail:true}` includes each `args`
 array; `{profile:"hq"}` returns one profile. `fablecut_status` shows the effective profile.
 
-## Project skill: `tiktok-edit` (autonomous vertical fan edits)
+## Project skill: `tiktok-edit` (autonomous fan edits, v2.0)
 
 This repo ships a Claude Code skill at `.claude/skills/tiktok-edit/` (`/tiktok-edit`). It turns uploaded
-source videos, a music track and a reference edit into a beat-synced 1080x1920 TikTok / Reels edit, built
-and rendered with FableCut itself. `SKILL.md` is the workflow and `reference.md` covers techniques, lessons and limits.
-- **Pipeline:** `scripts/` = setup.sh, find-inputs, reference, music, sources, shots_q.py, plan, prepare,
-  build, review, export, qc, plus selftest.sh (synthetic media only).
+source videos, a music track and a reference edit into a beat-synced TikTok / Reels / Shorts edit, built and
+rendered with FableCut itself. `SKILL.md` is the workflow and `reference.md` covers techniques, lessons and limits.
+- **Pipeline:** `scripts/` = setup.sh, find-inputs, reference, music, sources, canvas, shots_q.py, plan, prepare,
+  build, review, check, export, qc, plus geometry / detect / moves / lib modules and selftest.sh (+ unit.js,
+  e2e.js; synthetic media only).
+- **2.0 rules:** the reference is used for style only (never its pictures or sound, refused as a source even
+  renamed); the canvas (aspect, size, fps) comes from the footage — 9:16, 4:5, 1:1, 6:5, 16:9 …, native resolution,
+  real frame rate, never upscaled; clean sources are used directly (stream copy), others get only the cleaning
+  measured; every move is keyframed on one clip and made edge-safe (geometry.js), only picture-safe transitions;
+  the final render goes out directly (no full preview unless asked), checked first by check.js (geometry + risky
+  frames + an optional 2 s test render); no text unless the user supplies lyrics.
 - **Requirements:** Node, ffmpeg and Python 3, all CPU-only. OpenCV and the YuNet / SFace models are cached in
   `~/.cache/tiktok-edit/` by `setup.sh`. Run setup again in every fresh cloud session.
-- **Where things live:** every file of one edit goes to `<data>/analysis/tiktok/<job>/`. Segments go to
-  `<data>/media/tiktok/<job>/`, renders to `exports/`. `<data>` is `$FABLECUT_DATA_DIR`, else the repo.
-  The edit is built in its own FableCut project, "TikTok — <job>".
+- **Where things live:** every file of one edit goes to `<data>/analysis/tiktok/<job>/` (a `config.json` there
+  overrides the defaults for that job). Footage goes to `<data>/media/tiktok/<job>/`, renders to `exports/`.
+  `<data>` is `$FABLECUT_DATA_DIR`, else the repo. The edit is built in its own FableCut project, "TikTok — <job>".
 - **Privacy:** uploads, music, segments, analyses and renders are private and gitignored. Never commit them.
 - **Talking to the owner:** they work from an iPhone through Claude Code on the web and want replies in Ukrainian.
   Deliver results with SendUserFile.
