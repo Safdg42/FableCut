@@ -6,7 +6,7 @@
 Reads <job>/sources.json + shots.json, writes <job>/shots_q.json and adds `overlays`
 (burned-in watermarks / logos: static high-edge regions near the frame edges) to sources.json.
 
-Per shot: YuNet face size (fraction of the 9:16 visible height) → shot size class, face centre u/v
+Per shot: YuNet face size (fraction of the height the job's canvas shows: canvas.json, any aspect) → shot size class, face centre u/v
 (fractions of the picture band), face top (headroom); sharpness (Laplacian variance of the face
 normalised to 128 px, else of the frame), 8x8 blockiness, noise, luma, saturation, colour cast,
 motion, a text-likeness score (credits / title cards) and a 0..1 quality score.
@@ -24,6 +24,8 @@ else:
 cfg = json.load(open(os.path.join(os.path.dirname(__file__), "..", "config", "defaults.json")))
 SIZE = cfg["shots"]["sizeClass"]
 sources = json.load(open(os.path.join(job, "sources.json")))
+_cv = os.path.join(job, "canvas.json")
+ASPECT = json.load(open(_cv))["ratio"] if os.path.exists(_cv) else None   # None: the picture's own shape (no crop)
 shots = json.load(open(os.path.join(job, "shots.json")))
 yn = cv2.FaceDetectorYN.create(model, "", (320, 320), 0.6) if os.path.exists(model) else None
 sface_path = os.path.join(os.path.dirname(model), "face_recognition_sface_2021dec.onnx")
@@ -121,7 +123,7 @@ for src in sources:
         if n not in want:
             continue
         H, W = g.shape
-        visH = min(H, W * 16 / 9)                       # what a 9:16 crop of this picture shows vertically
+        visH = min(H, W / ASPECT) if ASPECT else H      # the height a canvas of this shape shows of the picture
         f = faces(img)
         gf = g.astype(np.float32)
         r = {"t": round(t, 2), "motion": round(motion, 2), "luma": round(float(gf.mean()), 1),

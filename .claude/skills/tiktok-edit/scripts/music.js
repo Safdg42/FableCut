@@ -1,7 +1,10 @@
 #!/usr/bin/env node
 // Music analysis that does not trust one number: tempo, a VERIFIED steady beat grid, bass hits,
 // energy per beat, breaks (bass drops out), drops, bars, and a suggested edit window.
-//   node music.js <audio-or-video> [--job name] [--target 18] [--from 0] [--bpm <n> (force a tempo)]
+// v2: the drop lands on the beat where the bass is actually IN (a riser / swell before it no longer pulls it a
+// beat early), and every beat carries mid (voice / lead) and high (hats, fills) energy, so the planner can find
+// lulls and peaks. Cached per file + arguments (--force to redo).
+//   node music.js <audio-or-video> [--job name] [--target 18|auto] [--from 0] [--bpm <n> (force a tempo)] [--force]
 // → <job>/music.json, and a one-screen summary on stdout.
 "use strict";
 const path = require("path");
@@ -10,6 +13,9 @@ const a = L.args(), cfg = L.config(a), job = L.jobDir(a);
 const file = a._[0];
 if (!file) { console.error("usage: music.js <file> [--job name] [--target sec] [--bpm forced]"); process.exit(2); }
 
+const ckey = L.cacheKey({ v: 2, f: L.fileSig(file), bpm: a.bpm || null, from: a.from || null, target: a.target || null, cfgM: cfg.music, d: cfg.duration, ref: (L.jread(path.join(job, "reference.json"), {}) || {}).analysedUntil || null });
+const hit = L.cached(path.join(job, "music.json"), ckey, a.force);
+if (hit) { console.log(`music: cached — ${hit.bpm} BPM, drop ${hit.drop ? hit.drop.t + "s" : "none"} (--force to analyse again)\n→ ${path.join(job, "music.json")}`); process.exit(0); }
 const SR = 22050, H = 128, hop = H / SR;
 const x = L.pcm(file, SR), xb = L.pcm(file, SR, "lowpass=f=150,lowpass=f=150");
 const dur = x.length / SR;
@@ -83,7 +89,9 @@ try { const FB = require(path.join(L.REPO, "beats.js")); const r = FB.analyze(x)
 
 // ---- 4. per-beat energy, bass hits, breaks, drops, bars
 const rmsDb = (s, t0, t1) => { const i0 = Math.max(0, Math.floor(t0 * SR)), i1 = Math.min(s.length, Math.floor(t1 * SR)); let q = 0; for (let i = i0; i < i1; i++) q += s[i] * s[i]; return 10 * Math.log10(q / Math.max(1, i1 - i0) + 1e-12); };
-const per = beats.map((t, k) => ({ t, full: L.fmt(rmsDb(x, t, t + period), 1), bass: L.fmt(rmsDb(xb, t, t + period), 1) }));
+const xm = L.pcm(file, SR, "highpass=f=300,lowpass=f=2500"), xh = L.pcm(file, SR, "highpass=f=5000");
+const per = beats.map((t, k) => ({ t, full: L.fmt(rmsDb(x, t, t + period), 1), bass: L.fmt(rmsDb(xb, t, t + period), 1),
+  mid: L.fmt(rmsDb(xm, t, t + period), 1), high: L.fmt(rmsDb(xh, t, t + period), 1) }));
 const bassRef = [...per.map((p) => p.bass)].sort((p, q) => q - p)[Math.floor(per.length * 0.2)] || -20;
 per.forEach((p) => (p.bassOn = p.bass > bassRef - cfg.music.breakDropDb));
 const bassHits = [];
@@ -104,8 +112,20 @@ for (const r of runs) if (r.on && r.from > 0 && r.from - (runs[runs.indexOf(r) -
 const fromT = +(a.from || 0), maxRise = Math.max(0, ...drops.map((d) => d.rise));
 const runLen = (k) => { const r = runs.find((q) => q.from === k); return r ? r.to - r.from : 0; };
 const ok = drops.filter((d) => d.t >= fromT - 0.02 && d.rise >= 0.6 * maxRise && runLen(d.beat) >= 4).sort((p, q) => p.t - q.t);
-const drop = ok.find((d) => d.after === "break") || ok[0] || drops[0] || null;
-const bassEntry = (runs.find((r) => r.on && r.from > 0) || {}).from;
+let drop = ok.find((d) => d.after === "break") || ok[0] || drops[0] || null;
+// the bass often SWELLS in over a beat or two (a riser, a sub sweep): the hit is the first beat whose bass is
+// within 4 dB of the level it then holds — not the first beat that crosses the break threshold
+function settle(k) {
+  const held = L.median(per.slice(k + 2, k + 10).map((p) => p.bass));
+  for (let j = k; j <= Math.min(k + 3, per.length - 1); j++) if (per[j].bass >= held - 4) return j;
+  return k;
+}
+if (drop) { const j = settle(drop.beat); if (j !== drop.beat) drop = { ...drop, beat: j, t: beats[j], settledFrom: drop.t }; }
+const bassEntry0 = (runs.find((r) => r.on && r.from > 0) || {}).from;
+const bassEntry = bassEntry0 != null ? settle(bassEntry0) : bassEntry0;
+// lulls (voice / lead drops out) and peaks (hats, fills) per beat, relative to the song's own median
+{ const mm = L.median(per.map((p) => p.mid)), hm = L.median(per.map((p) => p.high));
+  per.forEach((p) => { p.lull = p.mid < mm - 4; p.peak = p.high > hm + 4; }); }
 // bar phase: the offset (0–3) whose beats carry the most bass hits and section starts
 let barOff = 0, barBest = -1;
 for (let o = 0; o < 4; o++) { let s = 0; for (const h of bassHits) if ((h.beat - o) % 4 === 0) s += h.strength; for (const d of drops) if ((d.beat - o) % 4 === 0) s += 3; for (const r of runs) if (r.from > 0 && (r.from - o) % 4 === 0) s += 1; if (s > barBest) { barBest = s; barOff = o; } }
@@ -113,13 +133,15 @@ const downbeats = beats.map((t, k) => k).filter((k) => (k - barOff) % 4 === 0);
 
 // ---- 5. suggested edit window: start at --from (default 0), end on a bar line near the target length,
 //         at least two bars after the drop when there is one
-const target = +(a.target || cfg.duration.target), from = +(a.from || 0);
+const refJ = L.jread(path.join(job, "reference.json"), null);
+const autoT = refJ && refJ.analysedUntil ? Math.max(cfg.duration.min, Math.min(cfg.duration.max, refJ.analysedUntil)) : 18;
+const target = a.target && a.target !== "auto" ? +a.target : typeof cfg.duration.target === "number" ? cfg.duration.target : autoT, from = +(a.from || 0);
 const k0 = beats.findIndex((t) => t >= from - 0.02);
 let endK = downbeats.filter((k) => beats[k] - beats[k0] >= cfg.duration.min && beats[k] - beats[k0] <= cfg.duration.max + 0.01)
   .sort((p, q) => Math.abs(beats[p] - beats[k0] - target) - Math.abs(beats[q] - beats[k0] - target))[0];
 if (endK == null) endK = Math.min(beats.length - 1, k0 + Math.round(target / period));
 const out = {
-  file: path.resolve(file), duration: L.fmt(dur), bpm: L.fmt(bpm, 2), period: L.fmt(period, 5), phase: L.fmt(phase, 4),
+  _cache: ckey, file: path.resolve(file), duration: L.fmt(dur), bpm: L.fmt(bpm, 2), period: L.fmt(period, 5), phase: L.fmt(phase, 4),
   grid: { score: gridScore, onBeat: L.fmt(onBeat, 2), offBeat: L.fmt(offBeat, 2), driftMs: drift, candidates: ac.slice(0, 5).map((c) => c.bpm) },
   fablecut, warnings, beats, barOffset: barOff, downbeats, bassEntry: bassEntry != null ? { beat: bassEntry, t: beats[bassEntry] } : null,
   drop, drops, bassHits, sections, perBeat: per,
@@ -127,7 +149,7 @@ const out = {
 };
 L.jwrite(path.join(job, "music.json"), out);
 console.log(`music: ${out.duration}s  BPM ${out.bpm} (period ${out.period}s, phase ${out.phase}s)  grid score ${gridScore} (on ${Math.round(onBeat * 100)}% / off ${Math.round(offBeat * 100)}%)`);
-console.log(`  bars start at beat ${barOff}; bass entry ${out.bassEntry ? out.bassEntry.t + "s" : "-"}; drop ${drop ? `${drop.t}s (beat ${drop.beat}, +${drop.rise} dB after ${drop.after})` : "none"}`);
+console.log(`  bars start at beat ${barOff}; bass entry ${out.bassEntry ? out.bassEntry.t + "s" : "-"}; drop ${drop ? `${drop.t}s (beat ${drop.beat}, +${drop.rise} dB after ${drop.after}${drop.settledFrom != null ? `; the bass swells in from ${drop.settledFrom}s` : ""})` : "none"}`);
 console.log(`  sections: ${sections.map((s) => `${s.type} ${s.start}-${s.end}`).join(" | ")}`);
 console.log(`  bass hits: ${bassHits.length}; window ${out.window.start}→${out.window.end}s (${out.window.beats} beats)`);
 if (fablecut) console.log(`  (FableCut beats.js says ${fablecut.bpm} BPM — informational)`);
