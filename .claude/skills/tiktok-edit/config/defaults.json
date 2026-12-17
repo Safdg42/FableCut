@@ -1,0 +1,148 @@
+{
+  "_comment": "tiktok-edit defaults. Override per job with --config <file> (deep-merged) or by editing plan.json.",
+  "canvas": {
+    "preview": [
+      720,
+      1280
+    ],
+    "final": [
+      1080,
+      1920
+    ],
+    "fps": 30
+  },
+  "duration": {
+    "min": 15,
+    "max": 20,
+    "target": 18
+  },
+  "music": {
+    "bpmRange": [
+      70,
+      180
+    ],
+    "gridToleranceMs": 35,
+    "minGridScore": 0.55,
+    "breakDropDb": 12
+  },
+  "shots": {
+    "sceneThreshold": 0.15,
+    "minShot": 0.4,
+    "sizeClass": {
+      "ECU": 0.55,
+      "CU": 0.38,
+      "MCU": 0.24,
+      "M": 0.15,
+      "MW": 0.08
+    },
+    "minWideShare": 0.65,
+    "maxCloseups": 6,
+    "subjectSure": 0.45,
+    "duplicateInliers": 25
+  },
+  "enhance": {
+    "_comment": "deblock+hqdn3d+cas won a side-by-side on 400 kb/s 576p TV rips; nlmeans looked waxy and is never used.",
+    "blockinessOn": 1.03,
+    "deblock": "deblock=filter=weak:block=8",
+    "denoise": {
+      "light": "hqdn3d=1.5:1.2:3:3",
+      "medium": "hqdn3d=2:1.5:4:4"
+    },
+    "sharpen": {
+      "soft": "cas=0.5",
+      "normal": "cas=0.35",
+      "crisp": "cas=0.2"
+    },
+    "crf": 14
+  },
+  "grade": {
+    "_comment": "base look (FableCut props.grade) blended with what the reference measures; per-shot balance targets the median luma.",
+    "base": {
+      "exposure": -0.12,
+      "contrast": 1.08,
+      "pivot": 0.42,
+      "saturation": 84,
+      "temp": -4,
+      "tint": 2,
+      "shadows": 10,
+      "highlights": -22,
+      "whites": -10,
+      "highSoft": 30,
+      "lift": [
+        -0.012,
+        0.002,
+        0.008,
+        0
+      ],
+      "hueSat": [
+        [
+          75,
+          0.72
+        ]
+      ]
+    },
+    "vignette": 22,
+    "grain": 6,
+    "balance": {
+      "lumaTolerance": 10,
+      "maxExposure": 1.8,
+      "castTolerance": 2.5,
+      "maxTemp": 20
+    }
+  },
+  "motionBlur": {
+    "shutter": 300,
+    "samplesFinal": 10
+  },
+  "export": {
+    "preview": {
+      "preset": "custom",
+      "width": 720,
+      "height": 1280,
+      "fps": 30,
+      "container": "mp4",
+      "video": {
+        "codec": "h264",
+        "encoder": "libx264",
+        "rate": "crf",
+        "crf": 20,
+        "speed": "balanced",
+        "pixFmt": "yuv420p"
+      },
+      "audio": {
+        "codec": "aac",
+        "bitrate": 192,
+        "sampleRate": 48000,
+        "channels": 2,
+        "loudness": -14,
+        "truePeak": -1
+      },
+      "color": "bt709"
+    },
+    "final": {
+      "preset": "custom",
+      "width": 1080,
+      "height": 1920,
+      "fps": 30,
+      "container": "mp4",
+      "video": {
+        "codec": "h264",
+        "encoder": "libx264",
+        "rate": "crf",
+        "crf": 17,
+        "speed": "best",
+        "pixFmt": "yuv420p",
+        "keyint": 1
+      },
+      "audio": {
+        "codec": "aac",
+        "bitrate": 320,
+        "sampleRate": 48000,
+        "channels": 2,
+        "loudness": -14,
+        "truePeak": -1
+      },
+      "color": "bt709"
+    }
+  }
+}
